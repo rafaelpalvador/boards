@@ -28,12 +28,13 @@ jobs:
         run: ./gradlew testDebugUnitTest lintDebug
 
       - name: Decode release keystore if configured
-        if: ${{ secrets.BORDAS_KEYSTORE_BASE64 != '' }}
         env:
           BORDAS_KEYSTORE_BASE64: ${{ secrets.BORDAS_KEYSTORE_BASE64 }}
         run: |
-          echo "$BORDAS_KEYSTORE_BASE64" | base64 -d > release.jks
-          echo "BORDAS_KEYSTORE_FILE=$PWD/release.jks" >> "$GITHUB_ENV"
+          if [ -n "$BORDAS_KEYSTORE_BASE64" ]; then
+            echo "$BORDAS_KEYSTORE_BASE64" | base64 -d > release.jks
+            echo "BORDAS_KEYSTORE_FILE=$PWD/release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Build release APK
         env:
@@ -66,5 +67,21 @@ jobs:
           else
             gh release create "$TAG" "$APK_NAME" \
               --title "Bordas ${VERSION}" \
-              --generate-notes
+              --notes-file - << 'NOTES'
+          ## Correções de bugs
+          - **Crash corrigido no overlay de feedback**: proteção contra `IllegalArgumentException` em nomes longos ou antes do layout, com truncamento inteligente (`ellipsize`).
+          - **Toque e vibração mais precisos na alça**: rastreamento de `activePointerId` (evita salto em multitoque), reset correto da vibração ao voltar para a zona neutra/curta e desenho adaptativo para larguras pequenas (4 dp).
+          - **Modo de teste corrigido**: agora funciona dentro do Bordas mesmo após sair de um app da lista de pausa ou com os gestos pausados globalmente.
+          - **Lanterna e leitor de QR**: lanterna prioriza a câmera traseira (`LENS_FACING_BACK`) com tratamento seguro de `CameraAccessException`, e o leitor de QR tenta todos os fallbacks em sequência.
+          - **Links sem protocolo**: URLs como `wa.me/...` ou `google.com` recebem `https://` automaticamente.
+          - **Bloco de Configurações Rápidas**: sincroniza em tempo real com o app e abre o Bordas quando o serviço de acessibilidade está desligado.
+          - **Performance**: carregamento assíncrono de ícones de apps com cache LRU fora da thread principal.
+
+          ## Refinamento de design (Material 3)
+          - Paleta Cobalt/Slate/Amber (claro e escuro), TopAppBar com selo de status ao vivo e card principal animado.
+          - Diagrama radial de gestos refinado com anéis-guia, seção dedicada para gestos longos e botão rápido **Copiar para o outro lado**.
+          - Prévia ao vivo do celular mostrando área de toque, opacidade e alerta visual acima de 200 dp.
+          - Seletor de ações com barra de busca integrada.
+          - Link interno do Obtainium atualizado para `rafaelpalvador/boards`.
+          NOTES
           fi
