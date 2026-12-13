@@ -87,6 +87,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -99,12 +104,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.bordas.core.Action
 import app.bordas.core.ActionType
 import app.bordas.core.Config
+import app.bordas.core.CustomIntentSpec
 import app.bordas.core.Gesture
 import app.bordas.core.Prefs
 import app.bordas.core.ServiceHelpers
@@ -117,12 +124,26 @@ import kotlin.math.roundToInt
 private sealed interface ModalState {
     data class PickAction(val side: Side, val gesture: Gesture) : ModalState
     data class PickAppForAction(val side: Side, val gesture: Gesture) : ModalState
+    data class PickShortcut(val side: Side, val gesture: Gesture) : ModalState
     data class PickAppForActivity(val side: Side, val gesture: Gesture) : ModalState
     data class PickActivity(val side: Side, val gesture: Gesture, val app: AppEntry) : ModalState
     data class InputUrl(val side: Side, val gesture: Gesture, val initialUrl: String, val initialName: String) : ModalState
+    data class EditCustomIntent(
+        val side: Side,
+        val gesture: Gesture,
+        val initialSpec: CustomIntentSpec,
+        val initialName: String
+    ) : ModalState
     data object PickExcludedApp : ModalState
     data object ConfirmReset : ModalState
 }
+
+private data class PendingShortcutTarget(
+    val side: Side,
+    val gesture: Gesture,
+    val fallbackLabel: String,
+    val appLabel: String
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,6 +160,7 @@ fun MainScreen() {
     var batteryOk by remember { mutableStateOf(ServiceHelpers.isIgnoringBatteryOptimizations(context)) }
     var selectedSide by remember { mutableStateOf(Side.LEFT) }
     var modal by remember { mutableStateOf<ModalState?>(null) }
+    var pendingShortcutTarget by remember { mutableStateOf<PendingShortcutTarget?>(null) }
 
     fun updateConfig(transform: (Config) -> Config) {
         val prevEnabled = config.enabled
@@ -153,6 +175,48 @@ fun MainScreen() {
     fun updateAction(side: Side, gesture: Gesture, action: Action) {
         prefs.setAction(side, gesture, action)
         actions = prefs.getAllActions()
+    }
+
+    val shortcutCreatorLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pending = pendingShortcutTarget
+        pendingShortcutTarget = null
+        if (pending == null || result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        @Suppress("DEPRECATION")
+        val targetIntent = IntentCompat.getParcelableExtra(
+            data,
+            Intent.EXTRA_SHORTCUT_INTENT,
+            Intent::class.java
+        )
+        if (targetIntent == null) {
+            scope.launch {
+                snackbarHostState.showSnackbar("O app não retornou um atalho válido.")
+            }
+            return@rememberLauncherForActivityResult
+        }
+
+        @Suppress("DEPRECATION")
+        val returnedName = data.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)?.trim().orEmpty()
+        val finalName = when {
+            returnedName.isNotEmpty() &&
+                !returnedName.equals(pending.appLabel, ignoreCase = true) &&
+                !returnedName.contains(pending.appLabel, ignoreCase = true) ->
+                "${pending.appLabel} · $returnedName"
+            returnedName.isNotEmpty() -> returnedName
+            else -> pending.fallbackLabel
+        }
+        val uri = targetIntent.toUri(Intent.URI_INTENT_SCHEME)
+        updateAction(
+            pending.side,
+            pending.gesture,
+            Action(ActionType.OPEN_SHORTCUT, param = uri, name = finalName)
+        )
+        scope.launch {
+            snackbarHostState.showSnackbar("Atalho salvo: $finalName")
+        }
     }
 
     // Stay in sync when returning from Settings or when the Quick Settings Tile toggles state
@@ -585,6 +649,7 @@ fun MainScreen() {
                     TipItem("Comece o gesto em cima da alça e arraste: reto, nas diagonais, ou para cima e para baixo rente à borda.")
                     TipItem("Puxe as configurações rápidas e adicione o bloco \"Gestos de borda\" para pausar e ligar sem abrir o app.")
                     TipItem("Se o \"voltar\" do sistema aparecer no lugar do seu gesto, deixe a alça com até 200 dp ou reduza a sensibilidade do gesto de voltar nas configurações de navegação.")
+                    TipItem("\"Ação / atalho de um app\" abre direto funções internas (como Pagar, Pix, Nova conversa) ou fluxos do Automate. Para automações avançadas, use \"Intent ou Broadcast\".")
                     TipItem("\"Abrir uma tela de um app\" abre telas internas, como o leitor de QR do sistema: busque por scan ou qr.")
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -648,6 +713,9 @@ fun MainScreen() {
                         ActionType.OPEN_APP -> {
                             modal = ModalState.PickAppForAction(current.side, current.gesture)
                         }
+                        ActionType.OPEN_SHORTCUT -> {
+                            modal = ModalState.PickShortcut(current.side, current.gesture)
+                        }
                         ActionType.OPEN_ACTIVITY -> {
                             modal = ModalState.PickAppForActivity(current.side, current.gesture)
                         }
@@ -655,6 +723,20 @@ fun MainScreen() {
                             val initUrl = if (existing.type == ActionType.OPEN_URL) existing.param else ""
                             val initName = if (existing.type == ActionType.OPEN_URL) existing.name else ""
                             modal = ModalState.InputUrl(current.side, current.gesture, initUrl, initName)
+                        }
+                        ActionType.CUSTOM_INTENT -> {
+                            val initSpec = if (existing.type == ActionType.CUSTOM_INTENT) {
+                                CustomIntentSpec.deserialize(existing.param) ?: CustomIntentSpec()
+                            } else {
+                                CustomIntentSpec()
+                            }
+                            val initName = if (existing.type == ActionType.CUSTOM_INTENT) existing.name else ""
+                            modal = ModalState.EditCustomIntent(
+                                current.side,
+                                current.gesture,
+                                initSpec,
+                                initName
+                            )
                         }
                         else -> {
                             updateAction(current.side, current.gesture, Action(selectedType))
@@ -677,6 +759,46 @@ fun MainScreen() {
                         Action(ActionType.OPEN_APP, param = app.packageName, name = app.label)
                     )
                     modal = null
+                }
+            )
+        }
+
+        is ModalState.PickShortcut -> {
+            AppShortcutPickerSheet(
+                onDismiss = { modal = null },
+                onSelectShortcut = { shortcut ->
+                    val label = if (shortcut.label.contains(shortcut.appLabel, ignoreCase = true)) {
+                        shortcut.label
+                    } else {
+                        "${shortcut.appLabel} · ${shortcut.label}"
+                    }
+                    updateAction(
+                        current.side,
+                        current.gesture,
+                        Action(ActionType.OPEN_SHORTCUT, param = shortcut.intentUri, name = label)
+                    )
+                    modal = null
+                },
+                onSelectCreator = { creator ->
+                    modal = null
+                    pendingShortcutTarget = PendingShortcutTarget(
+                        side = current.side,
+                        gesture = current.gesture,
+                        fallbackLabel = creator.label,
+                        appLabel = creator.appLabel
+                    )
+                    val createIntent = Intent(Intent.ACTION_CREATE_SHORTCUT)
+                        .setComponent(ComponentName(creator.packageName, creator.className))
+                    val launched = runCatching {
+                        shortcutCreatorLauncher.launch(createIntent)
+                        true
+                    }.getOrDefault(false)
+                    if (!launched) {
+                        pendingShortcutTarget = null
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Não foi possível abrir o seletor de ${creator.appLabel}.")
+                        }
+                    }
                 }
             )
         }
@@ -720,11 +842,36 @@ fun MainScreen() {
                 initialName = current.initialName,
                 onDismiss = { modal = null },
                 onSave = { rawUrl, name ->
-                    val normalized = UrlNormalizer.normalize(rawUrl)
+                    val trimmed = rawUrl.trim()
+                    val finalParam = if (trimmed.startsWith("intent:", ignoreCase = true)) {
+                        trimmed
+                    } else {
+                        UrlNormalizer.normalize(trimmed)
+                    }
                     updateAction(
                         current.side,
                         current.gesture,
-                        Action(ActionType.OPEN_URL, param = normalized, name = name)
+                        Action(ActionType.OPEN_URL, param = finalParam, name = name)
+                    )
+                    modal = null
+                }
+            )
+        }
+
+        is ModalState.EditCustomIntent -> {
+            CustomIntentSheet(
+                initialSpec = current.initialSpec,
+                initialName = current.initialName,
+                onDismiss = { modal = null },
+                onSave = { spec, customName ->
+                    updateAction(
+                        current.side,
+                        current.gesture,
+                        Action(
+                            type = ActionType.CUSTOM_INTENT,
+                            param = spec.serialize(),
+                            name = customName
+                        )
                     )
                     modal = null
                 }

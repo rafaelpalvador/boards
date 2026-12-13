@@ -1,5 +1,6 @@
 package app.bordas.core
 
+import java.net.URLDecoder
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -68,8 +69,133 @@ enum class ActionType(
     QR_SCANNER("Escanear QR code"),
     ASSISTANT("Assistente de voz"),
     OPEN_APP("Abrir um app…"),
+    OPEN_SHORTCUT("Ação / atalho de um app…"),
     OPEN_ACTIVITY("Abrir uma tela de um app…"),
-    OPEN_URL("Abrir link ou atalho…")
+    OPEN_URL("Abrir link ou atalho…"),
+    CUSTOM_INTENT("Intent ou Broadcast…")
+}
+
+enum class IntentLaunchMode(val label: String) {
+    ACTIVITY("Abrir tela"),
+    BROADCAST("Broadcast")
+}
+
+data class CustomIntentSpec(
+    val mode: IntentLaunchMode = IntentLaunchMode.ACTIVITY,
+    val action: String = "",
+    val dataUri: String = "",
+    val packageName: String = "",
+    val className: String = "",
+    val mimeType: String = "",
+    val extrasRaw: String = ""
+) {
+    fun isValid(): Boolean =
+        action.isNotBlank() || dataUri.isNotBlank() || (packageName.isNotBlank() && className.isNotBlank())
+
+    fun summaryLabel(): String {
+        val prefix = if (mode == IntentLaunchMode.BROADCAST) "Broadcast: " else ""
+        val core = when {
+            className.isNotBlank() -> className.substringAfterLast('.')
+            action.isNotBlank() -> action.substringAfterLast('.')
+            dataUri.isNotBlank() -> dataUri
+            packageName.isNotBlank() -> packageName
+            else -> "Intent personalizada"
+        }
+        return prefix + core
+    }
+
+    fun serialize(): String = buildString {
+        append("mode=").append(mode.name).append('\n')
+        append("action=").append(escape(action)).append('\n')
+        append("data=").append(escape(dataUri)).append('\n')
+        append("pkg=").append(escape(packageName)).append('\n')
+        append("cls=").append(escape(className)).append('\n')
+        append("mime=").append(escape(mimeType)).append('\n')
+        append("extras=").append(escape(extrasRaw))
+    }
+
+    companion object {
+        fun deserialize(raw: String?): CustomIntentSpec? {
+            if (raw.isNullOrBlank()) return null
+            val map = HashMap<String, String>()
+            for (line in raw.split('\n')) {
+                val eq = line.indexOf('=')
+                if (eq > 0) {
+                    val key = line.substring(0, eq)
+                    val value = unescape(line.substring(eq + 1))
+                    map[key] = value
+                }
+            }
+            if (map.isEmpty()) return null
+            val mode = IntentLaunchMode.entries.firstOrNull { it.name == map["mode"] }
+                ?: IntentLaunchMode.ACTIVITY
+            return CustomIntentSpec(
+                mode = mode,
+                action = map["action"].orEmpty(),
+                dataUri = map["data"].orEmpty(),
+                packageName = map["pkg"].orEmpty(),
+                className = map["cls"].orEmpty(),
+                mimeType = map["mime"].orEmpty(),
+                extrasRaw = map["extras"].orEmpty()
+            )
+        }
+
+        fun parseExtras(raw: String): List<Pair<String, Any>> {
+            if (raw.isBlank()) return emptyList()
+            val result = mutableListOf<Pair<String, Any>>()
+            for (line in raw.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) continue
+                val key = trimmed.substring(0, eq).trim()
+                if (key.isEmpty()) continue
+                val rawVal = trimmed.substring(eq + 1).trim()
+                val typedValue: Any = when {
+                    rawVal.startsWith("str:") -> rawVal.removePrefix("str:")
+                    rawVal.startsWith("bool:") -> rawVal.removePrefix("bool:").equals("true", ignoreCase = true)
+                    rawVal.startsWith("int:") -> rawVal.removePrefix("int:").toIntOrNull() ?: rawVal
+                    rawVal.startsWith("long:") -> rawVal.removePrefix("long:").toLongOrNull() ?: rawVal
+                    rawVal.startsWith("float:") -> rawVal.removePrefix("float:").toFloatOrNull() ?: rawVal
+                    rawVal.equals("true", ignoreCase = true) -> true
+                    rawVal.equals("false", ignoreCase = true) -> false
+                    rawVal.toIntOrNull() != null -> rawVal.toInt()
+                    else -> rawVal
+                }
+                result.add(key to typedValue)
+            }
+            return result
+        }
+
+        private fun escape(s: String): String = s
+            .replace("\\", "\\\\")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+
+        private fun unescape(s: String): String {
+            val sb = StringBuilder(s.length)
+            var i = 0
+            while (i < s.length) {
+                val c = s[i]
+                if (c == '\\' && i + 1 < s.length) {
+                    when (s[i + 1]) {
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        '\\' -> sb.append('\\')
+                        else -> {
+                            sb.append(c)
+                            sb.append(s[i + 1])
+                        }
+                    }
+                    i += 2
+                } else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            return sb.toString()
+        }
+    }
 }
 
 data class Action(
@@ -84,7 +210,24 @@ data class Action(
             val target = name.ifBlank { param }
             if (target.isBlank()) type.label else "Abrir $target"
         }
+        ActionType.OPEN_SHORTCUT -> {
+            name.ifBlank { type.label }
+        }
+        ActionType.CUSTOM_INTENT -> {
+            name.ifBlank { CustomIntentSpec.deserialize(param)?.summaryLabel() ?: type.label }
+        }
         else -> type.label
+    }
+
+    /**
+     * Extracts the target application package name (when applicable) so UI badges can show the app icon.
+     */
+    fun associatedPackageName(): String? = when (type) {
+        ActionType.OPEN_APP -> param.takeIf { it.isNotBlank() }
+        ActionType.OPEN_ACTIVITY -> param.substringBefore('/').takeIf { it.isNotBlank() && '/' in param }
+        ActionType.OPEN_SHORTCUT -> extractPackageFromIntentUri(param)
+        ActionType.CUSTOM_INTENT -> CustomIntentSpec.deserialize(param)?.packageName?.takeIf { it.isNotBlank() }
+        else -> null
     }
 
     fun serialize(): String = listOf(type.name, param, name).joinToString(DELIMITER)
@@ -102,6 +245,25 @@ data class Action(
                 param = parts.getOrElse(1) { "" },
                 name = parts.getOrElse(2) { "" }
             )
+        }
+
+        fun extractPackageFromIntentUri(uri: String): String? {
+            if (uri.isBlank()) return null
+            val fragment = uri.substringAfter("#Intent;", missingDelimiterValue = "")
+            if (fragment.isEmpty()) return null
+            var pkg: String? = null
+            for (token in fragment.split(';')) {
+                if (token.startsWith("package=")) {
+                    val value = token.removePrefix("package=").trim()
+                    if (value.isNotEmpty()) return value
+                } else if (token.startsWith("component=") && pkg == null) {
+                    val comp = runCatching {
+                        URLDecoder.decode(token.removePrefix("component="), "UTF-8")
+                    }.getOrDefault(token.removePrefix("component="))
+                    pkg = comp.substringBefore('/').takeIf { it.isNotBlank() && '/' in comp }
+                }
+            }
+            return pkg
         }
     }
 }

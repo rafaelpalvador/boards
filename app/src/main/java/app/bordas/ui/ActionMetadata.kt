@@ -7,6 +7,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -53,12 +55,14 @@ object ActionMetadata {
             ActionType.VOLUME_DOWN,
             ActionType.VOLUME_PANEL
         ),
-        "Abrir" to listOf(
-            ActionType.CAMERA,
-            ActionType.QR_SCANNER,
+        "Abrir e ações" to listOf(
+            ActionType.OPEN_SHORTCUT,
             ActionType.OPEN_APP,
             ActionType.OPEN_ACTIVITY,
-            ActionType.OPEN_URL
+            ActionType.CUSTOM_INTENT,
+            ActionType.OPEN_URL,
+            ActionType.CAMERA,
+            ActionType.QR_SCANNER
         ),
         "Outros" to listOf(
             ActionType.NONE
@@ -88,7 +92,9 @@ object ActionMetadata {
         ActionType.QR_SCANNER -> Icons.Rounded.QrCodeScanner
         ActionType.ASSISTANT -> Icons.Rounded.KeyboardVoice
         ActionType.OPEN_APP -> Icons.Rounded.Apps
+        ActionType.OPEN_SHORTCUT -> Icons.Rounded.Bolt
         ActionType.OPEN_ACTIVITY -> Icons.AutoMirrored.Rounded.OpenInNew
         ActionType.OPEN_URL -> Icons.Rounded.Link
+        ActionType.CUSTOM_INTENT -> Icons.Rounded.RocketLaunch
     }
 }

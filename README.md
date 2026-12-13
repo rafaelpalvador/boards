@@ -10,7 +10,7 @@ App leve de **gestos de borda para Android** (Jetpack Compose + Material 3). Col
 ## Recursos
 
 - **8 gestos por borda**: Reto, Diagonal para cima, Diagonal para baixo (curto e longo), Para cima e Para baixo.
-- **24 ações**: Voltar, Tela inicial, Recentes, Último app, Notificações, Configurações rápidas, Captura de tela, Bloquear tela, Menu de energia, Tela dividida, Lanterna, Mídia (tocar/pausar, próxima, anterior), Volume, Câmera, Leitor de QR, Assistente, Abrir app, Abrir tela (Activity) e Abrir link/atalho.
+- **26 ações**: Voltar, Tela inicial, Recentes, Último app, Notificações, Configurações rápidas, Captura de tela, Bloquear tela, Menu de energia, Tela dividida, Lanterna, Mídia (tocar/pausar, próxima, anterior), Volume, Câmera, Leitor de QR, Assistente, **Ação / atalho de um app** (ex.: Pagar, Pix, fluxos do Automate, Contatos, Configurações), **Intent ou Broadcast personalizado** (Activity ou Broadcast com extras), Abrir app, Abrir tela (Activity) e Abrir link/atalho.
 - **Alças totalmente personalizáveis**: Posição, altura, largura de toque, visibilidade (inclusive 0% invisível), distância mínima, vibração diferenciada e feedback visual com seta.
 - **Privacidade**: O serviço de acessibilidade apenas captura toques na alça e detecta o teclado aberto — não lê conteúdo da tela nem acessa a internet.
 - **Bloco nas Configurações Rápidas** para ligar/pausar rapidamente.

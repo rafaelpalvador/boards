@@ -1,6 +1,7 @@
 package app.bordas.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,6 +16,51 @@ class ActionAndUrlTest {
         val raw = original.serialize()
         assertEquals(original, Action.deserialize(raw))
         assertEquals("Abrir Meu App", original.displayLabel())
+    }
+
+    @Test
+    fun shortcutActionLabelAndPackageExtraction() {
+        val intentUri = "intent://pay#Intent;scheme=nubank;package=com.nu.production;end"
+        val action = Action(ActionType.OPEN_SHORTCUT, intentUri, "Nubank · Pagar")
+        assertEquals(action, Action.deserialize(action.serialize()))
+        assertEquals("Nubank · Pagar", action.displayLabel())
+        assertEquals("com.nu.production", action.associatedPackageName())
+
+        val componentUri = "#Intent;action=android.intent.action.MAIN;component=com.llamalab.automate/.StartFlowActivity;end"
+        assertEquals("com.llamalab.automate", Action.extractPackageFromIntentUri(componentUri))
+    }
+
+    @Test
+    fun customIntentSpecRoundTripAndExtrasParsing() {
+        val spec = CustomIntentSpec(
+            mode = IntentLaunchMode.BROADCAST,
+            action = "app.bordas.PAGAR_PIX",
+            dataUri = "pix://pagar?origem=borda",
+            packageName = "com.llamalab.automate",
+            className = "",
+            mimeType = "text/plain",
+            extrasRaw = "valor=50\nconfirmar=true\nnota=str:123\nid=long:9876543210\ntaxa=float:1.5\n# comentario\ntexto=olá mundo"
+        )
+        assertTrue(spec.isValid())
+        val serialized = spec.serialize()
+        val parsed = CustomIntentSpec.deserialize(serialized)
+        assertEquals(spec, parsed)
+
+        val extras = CustomIntentSpec.parseExtras(spec.extrasRaw)
+        assertEquals(6, extras.size)
+        assertEquals("valor" to 50, extras[0])
+        assertEquals("confirmar" to true, extras[1])
+        assertEquals("nota" to "123", extras[2])
+        assertEquals("id" to 9876543210L, extras[3])
+        assertEquals("taxa" to 1.5f, extras[4])
+        assertEquals("texto" to "olá mundo", extras[5])
+
+        val action = Action(ActionType.CUSTOM_INTENT, serialized, "")
+        assertEquals("Broadcast: PAGAR_PIX", action.displayLabel())
+        assertEquals("com.llamalab.automate", action.associatedPackageName())
+        assertEquals(action, Action.deserialize(action.serialize()))
+
+        assertFalse(CustomIntentSpec().isValid())
     }
 
     @Test

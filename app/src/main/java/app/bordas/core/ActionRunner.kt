@@ -106,14 +106,26 @@ class ActionRunner(private val service: AccessibilityService) {
                 val intent = service.packageManager.getLaunchIntentForPackage(action.param) ?: return false
                 launchActivity(intent)
             }
+            ActionType.OPEN_SHORTCUT -> {
+                IntentExecutor.executeShortcutUri(service, action.param)
+            }
             ActionType.OPEN_ACTIVITY -> {
-                val component = ComponentName.unflattenFromString(action.param) ?: return false
-                launchActivity(Intent(Intent.ACTION_MAIN).setComponent(component))
+                IntentExecutor.executeActivityComponent(service, action.param)
             }
             ActionType.OPEN_URL -> {
-                val normalized = UrlNormalizer.normalize(action.param)
-                if (normalized.isBlank()) return false
-                launchActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                val trimmed = action.param.trim()
+                if (trimmed.isEmpty()) return false
+                if (trimmed.startsWith("intent:", ignoreCase = true)) {
+                    IntentExecutor.executeShortcutUri(service, trimmed)
+                } else {
+                    val normalized = UrlNormalizer.normalize(trimmed)
+                    if (normalized.isBlank()) return false
+                    launchActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                }
+            }
+            ActionType.CUSTOM_INTENT -> {
+                val spec = CustomIntentSpec.deserialize(action.param) ?: return false
+                IntentExecutor.executeCustomIntent(service, spec)
             }
         }
     }

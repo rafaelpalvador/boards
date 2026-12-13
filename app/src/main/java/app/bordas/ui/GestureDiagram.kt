@@ -115,8 +115,9 @@ fun ActionIconContent(
     iconSize: Dp = 22.dp,
     appIconSize: Dp = 28.dp
 ) {
-    if (action.type == ActionType.OPEN_APP && action.param.isNotBlank()) {
-        val appBitmap by rememberAppIcon(action.param)
+    val targetPkg = action.associatedPackageName()
+    if (!targetPkg.isNullOrBlank()) {
+        val appBitmap by rememberAppIcon(targetPkg)
         if (appBitmap != null) {
             Image(
                 bitmap = appBitmap!!,

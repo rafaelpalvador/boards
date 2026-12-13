@@ -11,3 +11,7 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+-keepclassmembers enum app.bordas.core.IntentLaunchMode {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
